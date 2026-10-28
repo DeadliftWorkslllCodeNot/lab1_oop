@@ -1,7 +1,293 @@
-<Solution>
-  <Configurations>
-    <Platform Name="x64" />
-    <Platform Name="x86" />
-  </Configurations>
-  <Project Path="oop_lab1/oop_lab1.vcxproj" Id="acb3ae46-fd21-49d1-9bf7-60472e47d408" />
-</Solution>
+#include <iostream>
+#include <string>
+#include <vector>
+#include <memory>
+#include <cassert>
+
+using namespace std;
+
+class Path {
+private:
+    vector<string> parts_;
+
+public:
+    Path() = default;
+
+    Path(const string& name) {
+        if (!name.empty()) {
+            parts_.push_back(name);
+        }
+    }
+
+    Path operator/(const Path& other) const {
+        Path result = *this;
+        for (const auto& p : other.parts_) {
+            result.parts_.push_back(p);
+        }
+        return result;
+    }
+
+    Path operator/(const string& name) const {
+        Path result = *this;
+        if (!name.empty()) {
+            result.parts_.push_back(name);
+        }
+        return result;
+    }
+
+    bool operator==(const Path& other) const {
+        return parts_ == other.parts_;
+    }
+
+    bool operator!=(const Path& other) const {
+        return !(*this == other);
+    }
+
+    const vector<string>& parts() const {
+        return parts_;
+    }
+
+    string toString() const {
+        if (parts_.empty()) return "/";
+        string s;
+        for (size_t i = 0; i < parts_.size(); ++i) {
+            if (i > 0) s += "/";
+            s += parts_[i];
+        }
+        return s;
+    }
+};
+
+class FSItem {
+public:
+    virtual ~FSItem() = default;
+
+    virtual string getName() const = 0;
+    virtual size_t getSize() const = 0;
+    virtual void print(ostream& os, int indent = 0) const = 0;
+};
+
+class File : public FSItem {
+private:
+    string name_;
+    string content_;
+
+public:
+    File(const string& name, const string& content)
+        : name_(name), content_(content) {
+    }
+
+    string getName() const override {
+        return name_;
+    }
+
+    size_t getSize() const override {
+        return content_.size();
+    }
+
+    void print(ostream& os, int indent = 0) const override {
+        for (int i = 0; i < indent; ++i) os << ' ';
+        os << "[F] " << name_ << " (" << getSize() << " bytes)\n";
+    }
+
+    const string& content() const {
+        return content_;
+    }
+};
+
+class Directory : public FSItem {
+private:
+    string name_;
+    vector<unique_ptr<FSItem>> children_;
+
+public:
+    Directory(const string& name) : name_(name) {}
+
+    string getName() const override {
+        return name_;
+    }
+
+    size_t getSize() const override {
+        size_t total = 0;
+        for (const auto& child : children_) {
+            total += child->getSize();
+        }
+        return total;
+    }
+
+    bool add(unique_ptr<FSItem> item) {
+        if (!item) return false;
+        if (find(item->getName()) != nullptr) return false; 
+        children_.push_back(std::move(item));
+        return true;
+    }
+
+    bool remove(const string& name) {
+        for (size_t i = 0; i < children_.size(); ++i) {
+            if (children_[i]->getName() == name) {
+                children_.erase(children_.begin() + i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    FSItem* find(const string& name) const {
+        for (const auto& child : children_) {
+            if (child->getName() == name) {
+                return child.get();
+            }
+        }
+        return nullptr;
+    }
+
+    const vector<unique_ptr<FSItem>>& children() const {
+        return children_;
+    }
+
+    void print(ostream& os, int indent = 0) const override {
+        for (int i = 0; i < indent; ++i) os << ' ';
+        os << "[D] " << name_ << " (" << getSize() << " bytes)\n";
+        for (const auto& child : children_) {
+            child->print(os, indent + 2);
+        }
+    }
+
+    
+};
+
+class FileSystem {
+private:
+    unique_ptr<Directory> root_;
+
+    FSItem* resolve(const Directory* dir, const vector<string>& parts, size_t idx) const {
+        if (idx == parts.size()) {
+            return const_cast<Directory*>(dir);
+        }
+        FSItem* child = dir->find(parts[idx]);
+        if (child == nullptr) return nullptr;
+        if (idx + 1 == parts.size()) return child;
+
+        Directory* subdir = dynamic_cast<Directory*>(child);
+        if (subdir == nullptr) return nullptr;
+        return resolve(subdir, parts, idx + 1);
+    }
+
+    Path parentOf(const Path& path) const {
+        const auto& parts = path.parts();
+        Path result;
+        for (size_t i = 0; i + 1 < parts.size(); ++i) {
+            result = result / parts[i];
+        }
+        return result;
+    }
+
+    
+    bool createItem(const Path& path, unique_ptr<FSItem> item) {
+        Path parentPath = parentOf(path);
+        FSItem* parentItem = findByPath(parentPath);
+        if (parentItem == nullptr) return false;
+
+        Directory* parent = dynamic_cast<Directory*>(parentItem);
+        if (parent == nullptr) return false;
+
+        return parent->add(std::move(item));
+    }
+
+public:
+    FileSystem(const string& rootName) {
+        root_ = make_unique<Directory>(rootName);
+    }
+
+    Directory* root() const {
+        return root_.get();
+    }
+
+    FSItem* findByPath(const Path& path) const {
+        return resolve(root_.get(), path.parts(), 0);
+    }
+
+    bool createFile(const Path& path, const string& content) {
+        const auto& parts = path.parts();
+        if (parts.empty()) return false;
+        return createItem(path, make_unique<File>(parts.back(), content));
+    }
+
+    bool createDirectory(const Path& path) {
+        const auto& parts = path.parts();
+        if (parts.empty()) return false;
+        return createItem(path, make_unique<Directory>(parts.back()));
+    }
+
+    bool removeByPath(const Path& path) {
+        const auto& parts = path.parts();
+        if (parts.empty()) return false; 
+
+        Path parentPath = parentOf(path);
+        FSItem* parentItem = findByPath(parentPath);
+        if (parentItem == nullptr) return false;
+
+        Directory* parent = dynamic_cast<Directory*>(parentItem);
+        if (parent == nullptr) return false;
+
+        return parent->remove(parts.back());
+    }
+
+    size_t sizeByPath(const Path& path) const {
+        FSItem* item = findByPath(path);
+        return item == nullptr ? 0 : item->getSize();
+    }
+
+    void printTree(ostream& os) const {
+        root_->print(os, 0);
+    }
+};
+
+void runTests() {
+    cout << "--- Starting tests ---\n";
+    FileSystem fs("root");
+
+    
+    assert(fs.createDirectory(Path("home")));
+    assert(fs.createDirectory(Path("home") / "docs"));
+    assert(fs.createFile(Path("home") / "docs" / "a.txt", "hello"));
+    assert(fs.createFile(Path("home") / "docs" / "b.txt", "world"));
+
+    
+    assert(fs.sizeByPath(Path("home") / "docs") == 10); 
+    assert(fs.sizeByPath(Path("home")) == 10);
+
+    
+    assert(!fs.createFile(Path("home") / "docs" / "a.txt", "duplicate"));
+
+    
+    assert(fs.findByPath(Path("home") / "docs" / "a.txt") != nullptr);
+    assert(fs.findByPath(Path("home") / "nope") == nullptr);
+
+   
+    assert(fs.removeByPath(Path("home") / "docs" / "b.txt"));
+    assert(fs.sizeByPath(Path("home") / "docs") == 5);
+    assert(fs.findByPath(Path("home") / "docs" / "b.txt") == nullptr);
+
+    
+    assert(!fs.removeByPath(Path()));
+
+    cout << "--- All tests passed! ---\n\n";
+}
+
+int main() {
+    setlocale(LC_ALL, "Russian");
+    runTests();
+
+    
+    FileSystem fs("root");
+    fs.createDirectory(Path("home"));
+    fs.createDirectory(Path("home") / "docs");
+    fs.createFile(Path("home") / "docs" / "a.txt", "hello");
+    fs.createFile(Path("home") / "photo.jpg", "IMAGE_DATA");
+
+    cout << "Дерево файловой системы:\n";
+    fs.printTree(cout);
+
+    return 0;
+}
