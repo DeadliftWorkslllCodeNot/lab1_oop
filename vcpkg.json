@@ -1,0 +1,5 @@
+{
+  "name": "oop-lab2",
+  "version-string": "1.0",
+  "dependencies": ["boost-asio", "curl", "libxml2"]
+}

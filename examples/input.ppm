@@ -1,0 +1,5 @@
+P3
+# Three pixels, three independent channels
+3 1
+255
+10 7 30   20 7 10   30 7 20
