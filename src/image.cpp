@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <fstream>
 #include <mutex>
+#include <numeric>
 #include <thread>
 #include <vector>
 
@@ -77,53 +78,102 @@ void save(const Image& image, const std::string& path) {
     if (!out) throw std::runtime_error("Cannot write output (locked, denied or disk full): " + path);
 }
 
-// Добавляет к гистограмме вклад непрерывного отрезка изображения.
-void count(const Image& image, size_t begin, size_t end, Histogram& h) {
-    for (size_t i = begin; i < end; ++i)
-        for (int c = 0; c < 3; ++c) ++h[c][image.pixels[i][c]];
-}
+// Управляет режимами подсчёта гистограммы. Чтение PPM и коррекция выполняются отдельно.
+class HistogramBuilder {
+    enum class Mode { sequential, unsafe, mutex, local };
 
-// Прибавляет 3 x 256 счётчиков одной гистограммы к другой.
-void merge(Histogram& total, const Histogram& part) {
-    for (int c = 0; c < 3; ++c)
-        for (int v = 0; v < 256; ++v) total[c][v] += part[c][v];
-}
+    Mode mode;
+    size_t workers;
 
-// Строит общую гистограмму в выбранном режиме.
-Histogram histogram(const Image& image, const std::string& mode, size_t workers) {
-    Histogram total{};
-    size_t n = image.pixels.size();
-    if (mode == "seq") {
-        count(image, 0, n, total);
+    // Проверяет название режима до чтения изображения.
+    static Mode parseMode(const std::string& name) {
+        if (name == "seq") return Mode::sequential;
+        if (name == "unsafe") return Mode::unsafe;
+        if (name == "mutex") return Mode::mutex;
+        if (name == "local") return Mode::local;
+        throw std::runtime_error("Unknown mode: " + name);
+    }
+
+    // Прибавляет к гистограмме частоты на отрезке [begin, end).
+    static void count(const Image& image, size_t begin, size_t end, Histogram& h) {
+        for (size_t i = begin; i < end; ++i)
+            for (int c = 0; c < 3; ++c) ++h[c][image.pixels[i][c]];
+    }
+
+    // Прибавляет частичную гистограмму к общей по всем каналам и яркостям.
+    static void merge(Histogram& total, const Histogram& part) {
+        for (int c = 0; c < 3; ++c)
+            for (int v = 0; v < 256; ++v) total[c][v] += part[c][v];
+    }
+
+    // Обновляет общую гистограмму, защищая три приращения одного пикселя.
+    static void countLocked(const Image& image, size_t begin, size_t end,
+                            Histogram& total, std::mutex& guard) {
+        for (size_t i = begin; i < end; ++i) {
+            std::lock_guard lock(guard);
+            count(image, i, i + 1, total);
+        }
+    }
+
+public:
+    // Сохраняет выбранный режим и запрошенное число рабочих потоков.
+    HistogramBuilder(const std::string& name, size_t requested)
+        : mode(parseMode(name)), workers(requested) {}
+
+    // Делит пиксели на отрезки и возвращает три гистограммы RGB.
+    Histogram build(const Image& image) const {
+        Histogram total{};
+        size_t n = image.pixels.size();
+        if (mode == Mode::sequential) {
+            count(image, 0, n, total);
+            return total;
+        }
+
+        size_t active = std::min(workers, n);
+        std::vector<Histogram> parts(mode == Mode::local ? active : 0);
+        std::mutex guard;
+        std::vector<std::jthread> threads;
+        size_t begin = 0;
+        for (size_t t = 0; t < active; ++t) {
+            size_t end = begin + n / active + (t < n % active);
+            threads.emplace_back([&, t, begin, end] {
+                switch (mode) {
+                case Mode::unsafe:
+                    // Учебная гонка данных: обычные общие счётчики без блокировки.
+                    count(image, begin, end, total);
+                    break;
+                case Mode::mutex:
+                    countLocked(image, begin, end, total, guard);
+                    break;
+                case Mode::local:
+                    count(image, begin, end, parts[t]);
+                    break;
+                case Mode::sequential:
+                    break;
+                }
+            });
+            begin = end;
+        }
+        for (auto& thread : threads) thread.join();
+        for (const auto& part : parts) merge(total, part);
         return total;
     }
-    if (mode != "local" && mode != "mutex") throw std::runtime_error("Unknown mode");
-    workers = std::min(workers, n);
-    std::vector<Histogram> parts(workers);
-    std::mutex guard;
-    std::vector<std::jthread> threads;
-    size_t begin = 0;
-    for (size_t t = 0; t < workers; ++t) {
-        size_t end = begin + n / workers + (t < n % workers);
-        threads.emplace_back([&, t, begin, end] {
-            count(image, begin, end, parts[t]);
-            if (mode == "mutex") {
-                std::lock_guard lock(guard);
-                merge(total, parts[t]);
-            }
-        });
-        begin = end;
+};
+
+// Печатает сумму частот по каждому каналу. В корректной гистограмме она равна N.
+void logChannelTotals(const Histogram& h, size_t pixels) {
+    for (int c = 0; c < 3; ++c) {
+        auto sum = std::accumulate(h[c].begin(), h[c].end(), std::uint64_t{0});
+        std::cout << "Count " << "RGB"[c] << ": " << sum << " / " << pixels << '\n';
     }
-    for (auto& thread : threads) thread.join();
-    if (mode == "local")
-        for (const auto& part : parts) merge(total, part);
-    return total;
 }
 
 // Находит CDFmin и строит таблицу замены для одного канала.
 Table mapping(const std::array<std::uint64_t, 256>& h, std::uint64_t n, bool literal) {
     Table table{};
-    auto first = *std::find_if(h.begin(), h.end(), [](auto value) { return value > 0; });
+    auto firstBin = std::find_if(h.begin(), h.end(), [](auto value) { return value > 0; });
+    // Пустой канал возможен только при некорректной гистограмме.
+    auto first = firstBin == h.end() ? n : *firstBin;
     std::uint64_t sum = 0;
     for (int v = 0; v < 256; ++v) {
         sum += h[v];
@@ -156,15 +206,18 @@ void equalize(Image& image, const Histogram& h, bool literal) {
 int main(int argc, char** argv) {
     RunLog log;
     try {
-        if (argc != 5 && argc != 6) throw std::runtime_error("image seq|local|mutex THREADS INPUT.ppm OUTPUT.ppm [--literal]");
+        if (argc != 5 && argc != 6) throw std::runtime_error("image seq|unsafe|mutex|local THREADS INPUT.ppm OUTPUT.ppm [--literal]");
         bool literal = argc == 6;
         if (literal && std::string(argv[5]) != "--literal") throw std::runtime_error("Unknown formula option");
-        auto threads = number(argv[2], 1);
+        HistogramBuilder builder(argv[1], number(argv[2], 1));
+        if (std::string(argv[1]) == "unsafe")
+            std::cout << "Unsafe demo: shared counters can lose updates.\n";
         auto image = load(argv[3]);
         auto start = std::chrono::steady_clock::now();
-        auto h = histogram(image, argv[1], threads);
+        auto h = builder.build(image);
         std::cout << "Histogram ms: " << std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - start).count() << '\n';
+        logChannelTotals(h, image.pixels.size());
         equalize(image, h, literal);
         save(image, argv[4]);
         std::cout << "Saved: " << argv[4] << '\n';

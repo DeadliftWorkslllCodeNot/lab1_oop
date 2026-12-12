@@ -29,8 +29,13 @@ def image_tests(tmp):
     expected = b"P6\n3 1\n255\n" + bytes([0, 7, 255, 128, 7, 0, 255, 7, 128])
     for mode in ("seq", "local", "mutex"):
         for threads in (1, 2, 8):
-            run(IMAGE, mode, threads, example, target)
+            log = run(IMAGE, mode, threads, example, target)
             assert target.read_bytes() == expected
+            assert all(f"Count {channel}: 3 / 3" in log for channel in "RGB")
+    # Один работник делит код с unsafe, но при этом гонки нет.
+    log = run(IMAGE, "unsafe", 1, example, target)
+    assert "Unsafe demo:" in log
+    assert target.read_bytes() == expected
     run(IMAGE, "seq", 1, example, target, "--literal")
     assert target.read_bytes().endswith(bytes([127, 7, 255, 255, 7, 127, 255, 7, 255]))
     src = tmp / "in.ppm"
