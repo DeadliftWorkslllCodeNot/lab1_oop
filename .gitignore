@@ -4,3 +4,8 @@
 /vcpkg_installed/
 /CMakeUserPresets.json
 __pycache__/
+
+/vs-sdk/
+/sync.tsv
+/async.tsv
+/image-output.ppm

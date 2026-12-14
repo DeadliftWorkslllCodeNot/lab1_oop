@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <LabSdk>$(ProjectDir)vs-sdk\</LabSdk>
+    <LabImportTool>$(VCToolsInstallDir)bin\Hostx64\x64\lib.exe</LabImportTool>
+  </PropertyGroup>
+
+  <Target Name="PrepareLabSdk" BeforeTargets="PrepareForBuild" Condition="!Exists('$(LabSdk)ready-v1')">
+    <Exec Command="call &quot;$(MSBuildThisFileDirectory)prepare-sdk.cmd&quot; &quot;$(ProjectDir).&quot;" />
+  </Target>
+
+  <Target Name="MakeLabImportLibraries" BeforeTargets="Link"
+          Inputs="$(MSBuildThisFileDirectory)curl.def;$(MSBuildThisFileDirectory)xml.def"
+          Outputs="$(IntDir)lab-curl.lib;$(IntDir)lab-xml.lib">
+    <Exec Command="&quot;$(LabImportTool)&quot; /nologo /machine:x64 /def:&quot;$(MSBuildThisFileDirectory)curl.def&quot; /out:&quot;$(IntDir)lab-curl.lib&quot;" />
+    <Exec Command="&quot;$(LabImportTool)&quot; /nologo /machine:x64 /def:&quot;$(MSBuildThisFileDirectory)xml.def&quot; /out:&quot;$(IntDir)lab-xml.lib&quot;" />
+  </Target>
+
+  <Target Name="CopyLabRuntime" AfterTargets="Build">
+    <ItemGroup>
+      <LabRuntime Include="$(LabSdk)bin\libcurl-x64.dll;$(LabSdk)bin\libxml2-16.dll;$(LabSdk)bin\libiconv-2.dll;$(LabSdk)bin\zlib1.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(LabRuntime)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

@@ -91,6 +91,11 @@ Request::Request(const std::string& url, int timeout) {
     curl_easy_setopt(handle.get(), CURLOPT_WRITEFUNCTION, receive);
     curl_easy_setopt(handle.get(), CURLOPT_WRITEDATA, &body);
     curl_easy_setopt(handle.get(), CURLOPT_ACCEPT_ENCODING, "");
+#ifdef LAB2_USE_NATIVE_CA
+    curl_easy_setopt(handle.get(), CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA));
+#endif
+    if (url.starts_with("http://127.0.0.1:"))
+        curl_easy_setopt(handle.get(), CURLOPT_NOPROXY, "127.0.0.1");
     curl_easy_setopt(handle.get(), CURLOPT_USERAGENT, "OOP-Lab2/1.0");
 }
 

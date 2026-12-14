@@ -1,0 +1,10 @@
+LIBRARY libxml2-16.dll
+EXPORTS
+    htmlReadMemory
+    xmlFree DATA
+    xmlFreeDoc
+    xmlNodeGetContent
+    xmlXPathEvalExpression
+    xmlXPathFreeContext
+    xmlXPathFreeObject
+    xmlXPathNewContext

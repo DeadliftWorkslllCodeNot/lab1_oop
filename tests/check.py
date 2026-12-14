@@ -16,9 +16,9 @@ from site_fixture import Site
 IMAGE, CRAWLER = [str(Path(p).resolve()) for p in sys.argv[1:3]]
 
 
-def run(*args, ok=True):
+def run(*args, ok=True, cwd=None):
     env = dict(os.environ, NO_PROXY="localhost,127.0.0.1", no_proxy="localhost,127.0.0.1")
-    proc = subprocess.run(list(map(str, args)), capture_output=True, text=True, env=env, timeout=30)
+    proc = subprocess.run(list(map(str, args)), capture_output=True, text=True, env=env, timeout=30, cwd=cwd)
     assert (proc.returncode == 0) == ok, (args, proc.stdout, proc.stderr)
     return proc.stdout
 
@@ -121,6 +121,11 @@ def web_tests(tmp, port):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work:
         image_tests(Path(work))
+        demo = run(CRAWLER, "--demo", cwd=work)
+        assert demo.count("Pages: 8") == 2, demo
+        assert "Graphs are identical." in demo, demo
+        graph = (Path(work) / "async.tsv").read_text().splitlines()
+        assert sum(row.startswith("E\t") for row in graph) == 11
         with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:

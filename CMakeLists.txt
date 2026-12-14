@@ -9,7 +9,7 @@ find_package(LibXml2 REQUIRED)
 
 add_executable(image src/image.cpp)
 target_link_libraries(image PRIVATE Threads::Threads)
-add_executable(crawler src/crawler.cpp src/web.cpp)
+add_executable(crawler src/crawler.cpp src/web.cpp src/demo_site.cpp)
 target_include_directories(crawler PRIVATE "${ASIO_INCLUDE_DIR}")
 target_link_libraries(crawler PRIVATE CURL::libcurl LibXml2::LibXml2 Threads::Threads)
 if(MSVC)
